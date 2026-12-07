@@ -1,22 +1,33 @@
 /* ============================================================
    GeoLaser — núcleo da calibração geográfica
-   Compartilhado por dev/painel.html (converter pontos salvos) e
-   dev/calibracao.html (calibrar). Depende de: calib (objeto com p1/p2/p3).
+   Compartilhado pelo totem, pelo painel e pela calibração. Depende de:
+   calib (objeto com p1/p2/p3) e de cinematica.js (o `modelo` em uso).
+
+   A calibração liga lat/lon ao PLANO da mesa. Cada ponto de referência
+   guarda os passos lidos dos motores; o modelo da máquina converte esses
+   passos em posição no plano (fórmula direta) antes do ajuste. Na mesa
+   cartesiana o plano é medido em passos e nada disso muda as contas.
    ============================================================ */
 
 // Aproximação padrão usada só para exibir resolução em metros
 const METROS_POR_GRAU_LAT = 111320;
 
 // Tudo é expresso como uma transformação afim:
-//     passosX = a*lon + b*lat + c
-//     passosY = d*lon + e*lat + f
+//     planoX = a*lon + b*lat + c
+//     planoY = d*lon + e*lat + f
 // Com 3 pontos os seis coeficientes são resolvidos de verdade, o que
 // absorve rotação e cisalhamento (mapa torto em relação aos trilhos).
 // Com 2 pontos usamos a mesma forma com b=0 e d=0, ou seja, assumimos
 // que o mapa está alinhado. Assim a conversão tem UMA implementação só.
 function calcularTransformacao() {
-    const p1 = calib.p1, p2 = calib.p2, p3 = calib.p3;
-    if (!p1 || !p2) return null;
+    if (!modelo.pronto || modelo.erro) return null;
+    if (calibracaoDeOutroModelo()) return null;
+    if (!calib.p1 || !calib.p2) return null;
+
+    // Daqui para baixo p1..p3 já estão em coordenadas do plano.
+    const p1 = pontoNoPlano(calib.p1), p2 = pontoNoPlano(calib.p2);
+    const p3 = calib.p3 ? pontoNoPlano(calib.p3) : null;
+    if (!p1 || !p2 || (calib.p3 && !p3)) return null;
 
     if (p3) {
         // Regra de Cramer sobre [[lon1,lat1,1],[lon2,lat2,1],[lon3,lat3,1]]
@@ -37,8 +48,8 @@ function calcularTransformacao() {
             return [A / det, B / det, C / det];
         };
 
-        const cx = resolver(p1.passosX, p2.passosX, p3.passosX);
-        const cy = resolver(p1.passosY, p2.passosY, p3.passosY);
+        const cx = resolver(p1.x, p2.x, p3.x);
+        const cy = resolver(p1.y, p2.y, p3.y);
         if (Math.abs(cx[0] * cy[1] - cx[1] * cy[0]) < 1e-12) return null;
 
         return { tipo: 'afim', pontos: 3,
@@ -50,28 +61,69 @@ function calcularTransformacao() {
     const deltaLat = p2.lat - p1.lat;
     if (deltaLon === 0 || deltaLat === 0) return null;
 
-    const a = (p2.passosX - p1.passosX) / deltaLon;
-    const e = (p2.passosY - p1.passosY) / deltaLat;
+    const a = (p2.x - p1.x) / deltaLon;
+    const e = (p2.y - p1.y) / deltaLat;
     return { tipo: 'linear', pontos: 2,
-             a: a, b: 0, c: p1.passosX - a * p1.lon,
-             d: 0, e: e, f: p1.passosY - e * p1.lat };
+             a: a, b: 0, c: p1.x - a * p1.lon,
+             d: 0, e: e, f: p1.y - e * p1.lat };
 }
 
-function coordParaPassos(lat, lon) {
+// Ponto de referência gravado -> {lat, lon, x, y} no plano, pela fórmula direta.
+function pontoNoPlano(p) {
+    const q = modelo.paraPlano(p.passosX, p.passosY);
+    if (q.erro) return null;
+    return { lat: p.lat, lon: p.lon, x: q.x, y: q.y };
+}
+
+// Os passos gravados num ponto só significam algo no modelo em que foram
+// lidos: 500 passos são 500 passos de trilho na cartesiana e um ângulo no
+// SCARA. Pontos de outro modelo invalidam a calibração em vez de serem
+// reinterpretados — reinterpretar mandaria o braço para um lugar qualquer.
+// Pontos antigos, sem o campo, são da cartesiana: foi nela que nasceram.
+function calibracaoDeOutroModelo() {
+    for (const k of ['p1', 'p2', 'p3']) {
+        const p = calib[k];
+        if (p && (p.modelo || ID_CARTESIANA) !== modelo.id) return p.modelo || ID_CARTESIANA;
+    }
+    return null;
+}
+
+// Por que coordParaPassos devolveria null agora, em linguagem de gente.
+function motivoSemConversao() {
+    if (!modelo.pronto) return 'Carregando o modelo da máquina…';
+    if (modelo.erro) return 'O modelo da máquina "' + modelo.nome + '" tem um problema: ' + modelo.erro;
+    const outro = calibracaoDeOutroModelo();
+    if (outro) return 'A calibração deste mapa foi feita com outro modelo de máquina ("' + outro +
+                      '"). Refaça a calibração com o modelo atual.';
+    if (!calib.p1 || !calib.p2) return 'Sem calibração para este mapa.';
+    return 'A calibração deste mapa não fecha (pontos alinhados ou na mesma latitude/longitude).';
+}
+
+function coordParaPlano(lat, lon) {
     const t = calcularTransformacao();
     if (!t) return null;
-    return {
-        x: Math.round(t.a * lon + t.b * lat + t.c),
-        y: Math.round(t.d * lon + t.e * lat + t.f)
-    };
+    return { x: t.a * lon + t.b * lat + t.c, y: t.d * lon + t.e * lat + t.f };
 }
 
-function passosParaCoord(x, y) {
+// Devolve passos no formato {x: motor1, y: motor2}, que é o que vai para
+// maquina/alvoX e alvoY. Quando o modelo não alcança o ponto, volta com
+// `inalcancavel` e o motivo — foraDoCurso() trata como fora do curso.
+function coordParaPassos(lat, lon) {
+    const q = coordParaPlano(lat, lon);
+    if (!q) return null;
+    const m = modelo.paraMotores(q.x, q.y);
+    if (m.erro) return { x: NaN, y: NaN, inalcancavel: true, motivo: m.erro };
+    return { x: Math.round(m.m1), y: Math.round(m.m2) };
+}
+
+function passosParaCoord(m1, m2) {
     const t = calcularTransformacao();
     if (!t) return null;
     const det = t.a * t.e - t.b * t.d;
     if (Math.abs(det) < 1e-12) return null;
-    const px = x - t.c, py = y - t.f;
+    const q = modelo.paraPlano(m1, m2);
+    if (q.erro) return null;
+    const px = q.x - t.c, py = q.y - t.f;
     return {
         lon: ( t.e * px - t.b * py) / det,
         lat: (-t.d * px + t.a * py) / det
@@ -85,7 +137,7 @@ function diagnostico(t, latMedia) {
     const kLat = METROS_POR_GRAU_LAT;
     const kLon = METROS_POR_GRAU_LAT * Math.cos(latMedia * Math.PI / 180);
 
-    // Imagem, em passos, de 1 metro para leste e de 1 metro para norte.
+    // Imagem, em unidades do plano, de 1 metro para leste e de 1 metro para norte.
     const lesteX = t.a / kLon, lesteY = t.d / kLon;
     const norteX = t.b / kLat, norteY = t.e / kLat;
 
@@ -126,29 +178,33 @@ function diagnostico(t, latMedia) {
 // grande quando os pontos estão bem separados no outro eixo. Tem que ser por eixo.
 function qualidadeCalibracao() {
     const t = calcularTransformacao();
-    if (!t) return null;
+    if (!t || !modelo.area) return null;
+    const larg = modelo.area.xMax - modelo.area.xMin;
+    const alt  = modelo.area.yMax - modelo.area.yMin;
+    const p1 = pontoNoPlano(calib.p1), p2 = pontoNoPlano(calib.p2);
 
     if (t.pontos === 2) {
-        const sepX = Math.abs(calib.p2.passosX - calib.p1.passosX);
-        const sepY = Math.abs(calib.p2.passosY - calib.p1.passosY);
+        const sepX = Math.abs(p2.x - p1.x);
+        const sepY = Math.abs(p2.y - p1.y);
         return {
             tipo: 'eixos',
             sepX: sepX, sepY: sepY,
-            ampX: sepX > 0 ? PASSOS_MAX_X / sepX : Infinity,
-            ampY: sepY > 0 ? PASSOS_MAX_Y / sepY : Infinity
+            largura: larg, altura: alt,
+            ampX: sepX > 0 ? larg / sepX : Infinity,
+            ampY: sepY > 0 ? alt / sepY : Infinity
         };
     }
 
     // Com 3 pontos o que importa não é cada eixo isolado, e sim o triângulo
-    // não ser achatado. Área em passos, comparada com a área da mesa.
+    // não ser achatado. Área no plano, comparada com a área de trabalho.
+    const p3 = pontoNoPlano(calib.p3);
     const area = Math.abs(
-        (calib.p2.passosX - calib.p1.passosX) * (calib.p3.passosY - calib.p1.passosY) -
-        (calib.p3.passosX - calib.p1.passosX) * (calib.p2.passosY - calib.p1.passosY)
+        (p2.x - p1.x) * (p3.y - p1.y) - (p3.x - p1.x) * (p2.y - p1.y)
     ) / 2;
     return {
         tipo: 'area',
         area: area,
-        fracao: area / (PASSOS_MAX_X * PASSOS_MAX_Y)
+        fracao: area / (larg * alt)
     };
 }
 

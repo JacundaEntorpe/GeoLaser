@@ -27,6 +27,7 @@
             <div class="header-right">
                 <a class="nav-link" href="painel.html">← Painel</a>
                 <a class="nav-link" href="lugares.html">Lugares →</a>
+                <a class="nav-link" href="maquina.html">Modelo da máquina →</a>
                 <div class="status-badge">
                     <div class="status-dot" id="status-dot"></div>
                     <span id="st">AGUARDANDO...</span>
@@ -56,8 +57,8 @@
 
                 <section class="card">
                     <h2 class="card-title">Controle do Laser</h2>
-                    <div class="leitura"><span>EIXO X (Passos)</span><span id="vX">0</span></div>
-                    <div class="leitura"><span>EIXO Y (Passos)</span><span id="vY">0</span></div>
+                    <div class="leitura"><span id="rot-m1">EIXO X (Passos)</span><span id="vX">0</span></div>
+                    <div class="leitura"><span id="rot-m2">EIXO Y (Passos)</span><span id="vY">0</span></div>
 
                     <div style="margin-top: 16px; padding: 15px; background: var(--card-alt); border-radius: 12px; border: 1px solid #444;">
                         <label class="campo" style="margin-top:0;">Quantidade de Passos</label>
@@ -72,13 +73,13 @@
 
                     <div class="d-pad">
                         <div class="d-vazio"></div>
-                        <button class="d-btn" onclick="moverEixo('Y', 1)">Y +</button>
+                        <button class="d-btn" data-eixo="Y" data-sinal="+" onclick="moverEixo('Y', 1)">Y +</button>
                         <div class="d-vazio"></div>
-                        <button class="d-btn" onclick="moverEixo('X', -1)">X -</button>
+                        <button class="d-btn" data-eixo="X" data-sinal="-" onclick="moverEixo('X', -1)">X -</button>
                         <button class="d-btn" style="background:#dc3545; color:white;" onclick="enviarHoming()">Zerar<br>(HOME)</button>
-                        <button class="d-btn" onclick="moverEixo('X', 1)">X +</button>
+                        <button class="d-btn" data-eixo="X" data-sinal="+" onclick="moverEixo('X', 1)">X +</button>
                         <div class="d-vazio"></div>
-                        <button class="d-btn" onclick="moverEixo('Y', -1)">Y -</button>
+                        <button class="d-btn" data-eixo="Y" data-sinal="-" onclick="moverEixo('Y', -1)">Y -</button>
                         <div class="d-vazio"></div>
                     </div>
 
@@ -141,6 +142,8 @@
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
     <script src="../config.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/13.2.0/math.min.js"></script>
+    <script src="../cinematica.js"></script>
     <script src="../calibracao.js"></script>
 
     <script>
@@ -317,7 +320,8 @@
                 if (!p) return;
                 marcadores[qual] = L.marker([p.lat, p.lon], { icon: pino('verde', qual.slice(1)) })
                     .addTo(mapa)
-                    .bindTooltip(p.nome + ' — X:' + p.passosX + ' Y:' + p.passosY);
+                    .bindTooltip(p.nome + ' — ' + rotulosMotores().m1 + ':' + p.passosX + ' ' +
+                                 rotulosMotores().m2 + ':' + p.passosY);
             });
         }
 
@@ -327,7 +331,8 @@
             if (!c) return;
             marcadores.laser = L.marker([c.lat, c.lon], { icon: pino('vermelho') })
                 .addTo(mapa)
-                .bindTooltip('Laser: X ' + posicaoXAtual + ' / Y ' + posicaoYAtual);
+                .bindTooltip('Laser: ' + rotulosMotores().m1 + ' ' + posicaoXAtual + ' / ' +
+                             rotulosMotores().m2 + ' ' + posicaoYAtual);
         }
 
         // ============ MÁQUINA DE ETAPAS ============
@@ -400,15 +405,27 @@
                 inst.innerHTML = '<b>Posicione o laser — Ponto ' + numero + '</b><br>Use o controle abaixo para levar o laser até <b>' +
                     (pontoProvisorio ? pontoProvisorio.lat.toFixed(6) + ', ' + pontoProvisorio.lon.toFixed(6) : '') +
                     '</b> no mapa <b>físico</b>.<br><br>Quando o feixe estiver exatamente sobre o ponto, associe.';
+                const rot = rotulosMotores();
                 acoes.innerHTML =
-                    '<button class="btn btn-ghost" onclick="associarPosicao()">ASSOCIAR POSIÇÃO ATUAL (X ' +
-                    posicaoXAtual + ' / Y ' + posicaoYAtual + ')</button>' +
+                    '<button class="btn btn-ghost" onclick="associarPosicao()">ASSOCIAR POSIÇÃO ATUAL (' + rot.m1 + ' ' +
+                    posicaoXAtual + ' / ' + rot.m2 + ' ' + posicaoYAtual + ')</button>' +
                     '<button class="btn btn-mini" style="width:100%;margin-top:8px;" onclick="cancelarEscolha()">Voltar e escolher outro ponto</button>';
                 return;
             }
 
             // ----- etapa 'pronto' -----
             const t = calcularTransformacao();
+            const botaoRefazer = '<button class="btn btn-mini" style="width:100%;margin-top:8px;" onclick="refazerCalibracao()">Refazer calibração</button>';
+
+            // Problema de modelo (carregando, fórmula quebrada, pontos lidos em
+            // outra máquina) vem antes da geometria: refazer pontos não adianta
+            // enquanto o modelo não estiver certo, a não ser no último caso.
+            if (!t && (!modelo.pronto || modelo.erro || calibracaoDeOutroModelo())) {
+                inst.className = 'instrucao alerta';
+                inst.innerHTML = '<b>Calibração indisponível.</b><br>' + motivoSemConversao();
+                acoes.innerHTML = calibracaoDeOutroModelo() ? botaoRefazer : '';
+                return;
+            }
             if (!t) {
                 inst.className = 'instrucao alerta';
                 inst.innerHTML = calib.p3
@@ -421,8 +438,6 @@
             const botaoTerceiro = (t.pontos === 2)
                 ? '<button class="btn btn-ghost" style="margin-top:8px;" onclick="iniciarTerceiroPonto()">ADICIONAR 3º PONTO (corrige rotação)</button>'
                 : '';
-            const botaoRefazer = '<button class="btn btn-mini" style="width:100%;margin-top:8px;" onclick="refazerCalibracao()">Refazer calibração</button>';
-
             inst.className = 'instrucao ok';
             if (!destinoProvisorio) {
                 inst.innerHTML = '<b>Calibrado com ' + t.pontos + ' pontos.</b><br>' +
@@ -433,11 +448,14 @@
                 acoes.innerHTML = botaoTerceiro + botaoRefazer;
             } else {
                 const p = coordParaPassos(destinoProvisorio.lat, destinoProvisorio.lon);
-                const fora = p.x < 0 || p.x > PASSOS_MAX_X || p.y < 0 || p.y > PASSOS_MAX_Y;
+                const fora = foraDoCurso(p);
+                const rot = rotulosMotores();
                 inst.innerHTML = '<b>Destino escolhido</b><br><span class="mono">' +
                     destinoProvisorio.lat.toFixed(6) + ', ' + destinoProvisorio.lon.toFixed(6) + '</span><br>' +
-                    'Convertido: <span class="mono">X ' + p.x + ' / Y ' + p.y + '</span>' +
-                    (fora ? '<br><span style="color:var(--neon-red)">Fora do curso da máquina (X 0–' + PASSOS_MAX_X + ', Y 0–' + PASSOS_MAX_Y + ').</span>' + causaProvavel(p) : '');
+                    (p.inalcancavel
+                        ? '<span style="color:var(--neon-red)">A máquina não alcança esse ponto: ' + p.motivo + '</span>'
+                        : 'Convertido: <span class="mono">' + rot.m1 + ' ' + p.x + ' / ' + rot.m2 + ' ' + p.y + '</span>' +
+                          (fora ? '<br><span style="color:var(--neon-red)">Fora do curso da máquina (' + descreverCurso() + ').</span>' + causaProvavel(p) : ''));
                 acoes.innerHTML =
                     (fora ? '' : '<button class="btn btn-primary" onclick="moverParaDestino()">MOVER MÁQUINA PARA CÁ</button>') +
                     botaoTerceiro + botaoRefazer;
@@ -448,6 +466,8 @@
         // é sintoma de escala mal condicionada. Diz isso em vez de deixar o
         // usuário achar que clicou longe demais.
         function causaProvavel(p) {
+            // Só faz sentido na cartesiana, onde passos e plano são a mesma coisa.
+            if (!modelo.cartesiana) return '';
             const absurdoX = Math.abs(p.x) > PASSOS_MAX_X * 5;
             const absurdoY = Math.abs(p.y) > PASSOS_MAX_Y * 5;
             if (!absurdoX && !absurdoY) return '';
@@ -527,6 +547,18 @@
             const qual = proximoPonto();
             if (!qual) return;
 
+            if (!modelo.pronto || modelo.erro) {
+                alert("Não dá para associar agora.\n\n" + motivoSemConversao());
+                return;
+            }
+            // A fórmula direta precisa saber onde esses passos caem no plano;
+            // se nem ela sabe, o ponto não serviria para calibrar.
+            const noPlano = modelo.paraPlano(posicaoXAtual, posicaoYAtual);
+            if (noPlano.erro) {
+                alert("O modelo \"" + modelo.nome + "\" não converte a posição atual em ponto da mesa:\n" + noPlano.erro);
+                return;
+            }
+
             const existentes = ['p1','p2','p3'].filter(k => k !== qual && calib[k]).map(k => calib[k]);
             for (const o of existentes) {
                 if (o.passosX === posicaoXAtual && o.passosY === posicaoYAtual) {
@@ -546,6 +578,9 @@
                 lon: pontoProvisorio.lon,
                 passosX: posicaoXAtual,
                 passosY: posicaoYAtual,
+                // Em que máquina esses passos foram lidos. Trocar o modelo
+                // invalida o ponto em vez de reinterpretar os passos.
+                modelo: modelo.id,
                 gravadoEm: new Date().toISOString()
             }).then(() => {
                 pontoProvisorio = null;
@@ -577,10 +612,11 @@
             if (!database || !destinoProvisorio) return;
             const p = coordParaPassos(destinoProvisorio.lat, destinoProvisorio.lon);
             if (!p) return;
-            if (p.x < 0 || p.x > PASSOS_MAX_X || p.y < 0 || p.y > PASSOS_MAX_Y) return;
+            if (foraDoCurso(p)) return;
             database.ref('maquina/alvoX').set(p.x).catch(erroFirebase);
             database.ref('maquina/alvoY').set(p.y).catch(erroFirebase);
-            document.getElementById('st').innerText = "ALVO GEO: X:" + p.x + " Y:" + p.y;
+            document.getElementById('st').innerText = "ALVO GEO: " + rotulosMotores().m1 + ":" + p.x +
+                                                      " " + rotulosMotores().m2 + ":" + p.y;
         }
 
         // ============ FIREBASE ============
@@ -602,6 +638,28 @@
             database.ref('maquina/mapaAtivo').on('value', (snap) => {
                 aplicarMapaAtivo(snap.val() || MAPA_PADRAO);
             }, erroFirebase);
+
+            // O modelo da máquina reinterpreta os passos de cada ponto gravado,
+            // então trocar ou editar o modelo redesenha tudo.
+            ouvirModelo(database, () => {
+                rotularControles();
+                renderPonto('p1');
+                renderPonto('p2');
+                renderPonto('p3');
+                renderEscala();
+                desenharReferencias();
+                desenharLaser();
+                renderEtapa();
+            });
+        }
+
+        function rotularControles() {
+            const r = rotulosMotores();
+            document.getElementById('rot-m1').innerText = r.longo1.toUpperCase() + ' (Passos)';
+            document.getElementById('rot-m2').innerText = r.longo2.toUpperCase() + ' (Passos)';
+            document.querySelectorAll('.d-btn[data-eixo]').forEach(b => {
+                b.innerText = (b.dataset.eixo === 'X' ? r.m1 : r.m2) + ' ' + b.dataset.sinal;
+            });
         }
 
         // Escuta a calibração do mapa ativo. Precisa desligar a escuta anterior,
@@ -641,9 +699,12 @@
                 return;
             }
             box.classList.add('gravado');
+            const rot = rotulosMotores();
+            const deOutro = (p.modelo || ID_CARTESIANA) !== modelo.id;
             alvo.innerHTML = '<div class="ponto-resumo">' +
                 '<b>' + p.nome + '</b><br>' +
-                'passos &nbsp; X: <b>' + p.passosX + '</b> &nbsp; Y: <b>' + p.passosY + '</b><br>' +
+                'passos &nbsp; ' + rot.m1 + ': <b>' + p.passosX + '</b> &nbsp; ' + rot.m2 + ': <b>' + p.passosY + '</b><br>' +
+                (deOutro ? '<span style="color:var(--neon-amber)">gravado no modelo "' + (p.modelo || ID_CARTESIANA) + '"</span><br>' : '') +
                 'geo &nbsp;&nbsp;&nbsp;&nbsp; ' + p.lat.toFixed(6) + ', ' + p.lon.toFixed(6) +
                 '</div>';
         }
@@ -657,6 +718,10 @@
             }
 
             const t = calcularTransformacao();
+            if (!t && (!modelo.pronto || modelo.erro || calibracaoDeOutroModelo())) {
+                painel.innerHTML = '<div class="aviso aviso-erro">' + motivoSemConversao() + '</div>';
+                return;
+            }
             if (!t) {
                 painel.innerHTML = '<div class="aviso aviso-erro"><b>Não dá para resolver a transformação.</b><br>' +
                     (p3 ? 'Os três pontos são colineares — não definem um plano.'
@@ -673,8 +738,12 @@
                     ? 'Transformação afim completa — rotação e cisalhamento corrigidos.'
                     : 'Mapeamento alinhado aos eixos, sem correção de rotação.') + '</div>';
 
-            html += '<div class="escala-linha destaque"><span>Resolução eixo X</span><span>' + formatarMetros(g.metrosPorPassoX) + ' / passo</span></div>';
-            html += '<div class="escala-linha destaque"><span>Resolução eixo Y</span><span>' + formatarMetros(g.metrosPorPassoY) + ' / passo</span></div>';
+            // Na cartesiana a unidade do plano é o passo; num SCARA é o que o
+            // modelo disser (mm), e aí isto é a escala do mapa de papel.
+            const un = modelo.unidade;
+            html += '<div class="escala-linha"><span>Modelo da máquina</span><span>' + modelo.nome + '</span></div>';
+            html += '<div class="escala-linha destaque"><span>Resolução eixo X</span><span>' + formatarMetros(g.metrosPorPassoX) + ' / ' + un + '</span></div>';
+            html += '<div class="escala-linha destaque"><span>Resolução eixo Y</span><span>' + formatarMetros(g.metrosPorPassoY) + ' / ' + un + '</span></div>';
 
             if (t.pontos === 3) {
                 html += '<div class="escala-linha"><span>Inclinação do mapa</span><span>' + g.inclinacao.toFixed(2) + '°</span></div>';
@@ -686,9 +755,11 @@
                 // logo um desvio grande denuncia erro de mira, não o mapa.
                 if (g.desvioPerpendicular > 3) {
                     html += '<div class="aviso aviso-alerta" style="margin-top:16px;"><b>Eixos fora de esquadro em ' +
-                        g.desvioPerpendicular.toFixed(1) + '°.</b> Os trilhos da máquina são perpendiculares de verdade, ' +
-                        'então esse desvio quase certamente veio de mira imprecisa em algum dos três pontos. ' +
-                        'Confira qual deles está mais fora e regrave.</div>';
+                        g.desvioPerpendicular.toFixed(1) + '°.</b> ' +
+                        (modelo.cartesiana
+                            ? 'Os trilhos da máquina são perpendiculares de verdade, então esse desvio quase certamente veio de mira imprecisa em algum dos três pontos. Confira qual deles está mais fora e regrave.'
+                            : 'O plano do modelo é perpendicular por construção, então o desvio vem de mira imprecisa num dos pontos <b>ou</b> de medida errada na fórmula (comprimento dos braços, passos por volta, ângulo no zero).') +
+                        '</div>';
                 } else if (Math.abs(g.inclinacao) > 1) {
                     html += '<div class="aviso aviso-alerta" style="margin-top:16px;">O mapa está <b>' +
                         Math.abs(g.inclinacao).toFixed(1) + '° torto</b> em relação aos trilhos. ' +
@@ -704,8 +775,8 @@
             // quando uma conversão sai absurda.
             const q = qualidadeCalibracao();
             if (q && q.tipo === 'eixos') {
-                html += '<div class="escala-linha"><span>Separação em X</span><span>' + q.sepX + ' passos</span></div>';
-                html += '<div class="escala-linha"><span>Separação em Y</span><span>' + q.sepY + ' passos</span></div>';
+                html += '<div class="escala-linha"><span>Separação em X</span><span>' + formatarPlano(q.sepX) + '</span></div>';
+                html += '<div class="escala-linha"><span>Separação em Y</span><span>' + formatarPlano(q.sepY) + '</span></div>';
 
                 const ruins = [];
                 if (q.ampX > AMPLIFICACAO_MAXIMA) ruins.push({ eixo: 'X', sep: q.sepX, amp: q.ampX });
@@ -714,9 +785,9 @@
                 for (const r of ruins) {
                     html += '<div class="aviso aviso-erro" style="margin-top:16px;">' +
                         '<b>Escala de ' + r.eixo + ' não é confiável.</b><br>' +
-                        'Os dois pontos diferem em apenas <b>' + r.sep + ' passos</b> nesse eixo, ' +
-                        'mas a mesa tem ' + (r.eixo === 'X' ? PASSOS_MAX_X : PASSOS_MAX_Y) + '. ' +
-                        'Cada passo errado ao mirar vira <b>' + Math.round(r.amp) + ' passos</b> de erro na ponta — ' +
+                        'Os dois pontos diferem em apenas <b>' + formatarPlano(r.sep) + '</b> nesse eixo, ' +
+                        'mas a área de trabalho tem ' + formatarPlano(r.eixo === 'X' ? q.largura : q.altura) + '. ' +
+                        'Cada ' + modelo.unidade + ' errado ao mirar vira <b>' + Math.round(r.amp) + '</b> de erro na ponta — ' +
                         'é isso que faz um destino converter para valores absurdos.<br><br>' +
                         'Regrave um dos pontos bem afastado no eixo ' + r.eixo +
                         (r.eixo === 'Y' ? ' (mais ao norte ou ao sul).' : ' (mais a leste ou a oeste).') +
@@ -730,6 +801,11 @@
             }
 
             painel.innerHTML = html;
+        }
+
+        function formatarPlano(v) {
+            const un = modelo.unidade;
+            return (un === 'passo' ? Math.round(v) + ' passos' : v.toFixed(1) + ' ' + un);
         }
 
         function formatarMetros(m) {
@@ -752,11 +828,12 @@
                 return;
             }
             const posBase = (eixo === 'X') ? posicaoXAtual : posicaoYAtual;
-            const limite = (eixo === 'X') ? PASSOS_MAX_X : PASSOS_MAX_Y;
+            const lim = (eixo === 'X') ? modelo.limites.m1 : modelo.limites.m2;
+            const nome = (eixo === 'X') ? rotulosMotores().longo1 : rotulosMotores().longo2;
             let novoAlvo = posBase + (quantidade * direcao);
 
-            if (novoAlvo > limite) { novoAlvo = limite; alert("Atingiu o limite mecânico do eixo " + eixo + "."); }
-            if (novoAlvo < 0)      { novoAlvo = 0;      alert("Não pode retroceder além do ponto zero (Homing)."); }
+            if (novoAlvo > lim.max) { novoAlvo = lim.max; alert("Atingiu o limite máximo do " + nome + " (" + lim.max + ")."); }
+            if (novoAlvo < lim.min) { novoAlvo = lim.min; alert("Atingiu o limite mínimo do " + nome + " (" + lim.min + ")."); }
 
             database.ref('maquina/alvo' + eixo).set(novoAlvo).catch(erroFirebase);
             document.getElementById('st').innerText = "MOVENDO " + eixo + " PARA " + novoAlvo;

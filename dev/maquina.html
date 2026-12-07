@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Modelo da Máquina - GeoLaser</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../estilo.css">
+    <style>
+        .grid-maquina { grid-template-columns: 300px 1fr 380px; align-items: start; }
+        @media (max-width: 1200px) { .grid-maquina { grid-template-columns: 1fr 1fr; } .grid-maquina > :first-child { grid-column: span 2; } }
+        @media (max-width: 800px)  { .grid-maquina { grid-template-columns: 1fr; } .grid-maquina > :first-child { grid-column: auto; } }
+
+        .lista-modelos { display: flex; flex-direction: column; gap: 8px; }
+        .item-modelo {
+            text-align: left; background: var(--card-alt); border: 1px solid #444; border-radius: 10px;
+            padding: 12px 14px; color: var(--text-main); cursor: pointer; font: inherit; font-size: 13px;
+            display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        }
+        .item-modelo:hover { border-color: var(--neon-blue); }
+        .item-modelo.selecionado { border-color: var(--neon-blue); box-shadow: 0 0 0 1px var(--neon-blue) inset; }
+        .item-modelo small { display: block; color: var(--text-dim); font-size: 11px; margin-top: 2px; }
+        .selo { font-family: var(--font-mono); font-size: 10px; padding: 3px 7px; border-radius: 6px; white-space: nowrap; }
+        .selo.ativo { background: rgba(0,255,136,0.15); color: var(--neon-green); border: 1px solid rgba(0,255,136,0.4); }
+
+        textarea.formula {
+            width: 100%; min-height: 150px; resize: vertical; background: #121212; color: #e8e8e8;
+            border: 1px solid #444; border-radius: 10px; padding: 12px; outline: none;
+            font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; tab-size: 4;
+        }
+        textarea.formula:focus { border-color: var(--neon-blue); }
+        textarea.formula[readonly] { color: var(--text-dim); }
+        .dupla { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .quad  { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+        .quad input { padding: 10px; font-family: var(--font-mono); font-size: 13px; }
+        .quad span { font-size: 10px; color: var(--text-dim); display: block; margin-bottom: 4px; }
+        @media (max-width: 560px) { .quad { grid-template-columns: 1fr 1fr; } }
+        .contrato { font-family: var(--font-mono); font-size: 11px; color: var(--neon-blue); margin: -2px 0 8px; }
+        .botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+        .botoes .btn { margin: 0; }
+
+        #area-trabalho { width: 100%; aspect-ratio: 1 / 1; background: #121212; border: 1px solid #444; border-radius: 12px; display: block; }
+        .legenda { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--text-dim); margin-top: 8px; }
+        .legenda i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+        .resultado { font-family: var(--font-mono); font-size: 12px; line-height: 1.7; margin-top: 10px; color: var(--text-main); }
+        .resultado .ruim { color: var(--neon-red); }
+        .resultado .ok { color: var(--neon-green); }
+        .ajuda { font-size: 12px; color: var(--text-dim); line-height: 1.7; }
+        .ajuda code { font-family: var(--font-mono); color: var(--text-main); background: #121212; padding: 1px 5px; border-radius: 4px; }
+    </style>
+</head>
+<body>
+    <div id="login-screen">
+        <div class="login-box">
+            <h2 style="color: white; margin-bottom: 20px;">ACESSO RESTRITO</h2>
+            <input type="text" id="login-user" placeholder="Usuário">
+            <input type="password" id="login-pass" placeholder="Senha">
+            <button class="btn btn-primary" onclick="fazerLogin()">ENTRAR NO SISTEMA</button>
+            <p id="login-erro" style="color: var(--neon-red); font-size: 12px; margin-top: 15px; display: none;">Credenciais incorretas!</p>
+        </div>
+    </div>
+
+    <div id="app-content">
+        <header>
+            <div>
+                <h1>MODELO DA MÁQUINA <span style="color:var(--neon-blue)">— COORDENADA → PASSOS</span></h1>
+            </div>
+            <div class="header-right">
+                <a class="nav-link" href="painel.html">← Painel</a>
+                <a class="nav-link" href="calibracao.html">Calibração →</a>
+                <div class="status-badge">
+                    <div class="status-dot" id="status-dot"></div>
+                    <span id="st">AGUARDANDO...</span>
+                </div>
+            </div>
+        </header>
+
+        <main class="dashboard-grid grid-maquina">
+
+            <!-- ESQUERDA: MODELOS -->
+            <div class="center-column">
+                <section class="card">
+                    <h2 class="card-title">Modelos</h2>
+                    <div id="lista-modelos" class="lista-modelos"><p class="vazio">Carregando...</p></div>
+                    <button class="btn btn-ghost" style="margin-top:16px;" onclick="novoModelo(true)">+ NOVO A PARTIR DO SCARA</button>
+                    <button class="btn btn-mini" style="width:100%;margin-top:8px;" onclick="novoModelo(false)">+ Novo em branco</button>
+                    <p class="info-text">O modelo <b>em uso</b> vale para todas as telas, inclusive o totem. O ESP não muda: ele continua recebendo os passos do motor 1 em <code>alvoX</code> e do motor 2 em <code>alvoY</code>.</p>
+                </section>
+
+                <section class="card">
+                    <h2 class="card-title">Como escrever</h2>
+                    <div class="ajuda">
+                        Uma conta por linha. <code>#</code> começa comentário.<br>
+                        Potência <code>x^2</code>, raiz <code>sqrt()</code>, <code>sin cos tan asin acos atan atan2(y, x)</code>, <code>abs</code>, <code>pi</code>.
+                        Ângulos em <b>radianos</b>. Condição: <code>x &gt; 0 ? 1 : -1</code>.<br><br>
+                        <b>Parâmetros</b> são constantes visíveis nas duas fórmulas.<br>
+                        <b>Inversa</b> recebe <code>x</code>, <code>y</code> e precisa definir <code>m1</code>, <code>m2</code>.<br>
+                        <b>Direta</b> recebe <code>m1</code>, <code>m2</code> e precisa definir <code>x</code>, <code>y</code>.<br><br>
+                        A direta é usada para saber onde o laser está e para a calibração: os pontos de referência gravam passos, e ela diz onde esses passos caem na mesa.<br><br>
+                        Se o ponto está fora do alcance (por ex. <code>acos</code> de algo maior que 1), a conta dá número complexo e o site <b>recusa</b> o destino em vez de mandar.
+                    </div>
+                </section>
+            </div>
+
+            <!-- CENTRO: EDITOR -->
+            <section class="card">
+                <h2 class="card-title" id="titulo-editor">Editor</h2>
+                <div id="aviso-editor"></div>
+
+                <div class="dupla">
+                    <div>
+                        <label class="campo" style="margin-top:0;">Nome</label>
+                        <input type="text" id="f-nome" placeholder="Ex: SCARA bancada">
+                    </div>
+                    <div>
+                        <label class="campo" style="margin-top:0;">Unidade do plano</label>
+                        <input type="text" id="f-unidade" placeholder="mm">
+                    </div>
+                </div>
+
+                <label class="campo">Curso dos motores (passos)</label>
+                <div class="quad">
+                    <label><span>Motor 1 mín</span><input type="number" id="f-m1min"></label>
+                    <label><span>Motor 1 máx</span><input type="number" id="f-m1max"></label>
+                    <label><span>Motor 2 mín</span><input type="number" id="f-m2min"></label>
+                    <label><span>Motor 2 máx</span><input type="number" id="f-m2max"></label>
+                </div>
+
+                <label class="campo">Parâmetros</label>
+                <textarea class="formula" id="f-parametros" spellcheck="false" style="min-height:190px;"></textarea>
+
+                <label class="campo">Inversa — coordenada → passos</label>
+                <div class="contrato">entra x, y &nbsp;→&nbsp; sai m1, m2</div>
+                <textarea class="formula" id="f-inversa" spellcheck="false"></textarea>
+
+                <label class="campo">Direta — passos → coordenada</label>
+                <div class="contrato">entra m1, m2 &nbsp;→&nbsp; sai x, y</div>
+                <textarea class="formula" id="f-direta" spellcheck="false" style="min-height:120px;"></textarea>
+
+                <div class="botoes">
+                    <button class="btn btn-primary" id="b-salvar" onclick="salvar()">SALVAR</button>
+                    <button class="btn btn-ghost" id="b-ativar" onclick="ativar()">USAR NA MÁQUINA</button>
+                </div>
+                <button class="btn btn-mini" id="b-apagar" style="width:100%;margin-top:10px;" onclick="apagar()">Apagar este modelo</button>
+            </section>
+
+            <!-- DIREITA: TESTE -->
+            <div class="center-column">
+                <section class="card">
+                    <h2 class="card-title">Área de trabalho</h2>
+                    <canvas id="area-trabalho" width="600" height="600"></canvas>
+                    <div class="legenda">
+                        <span><i style="background:var(--neon-green)"></i>ida e volta confere</span>
+                        <span><i style="background:var(--neon-amber)"></i>volta para outros passos</span>
+                        <span><i style="background:var(--neon-red)"></i>laser agora</span>
+                    </div>
+                    <div id="verificacao" class="resultado"></div>
+                </section>
+
+                <section class="card">
+                    <h2 class="card-title">Testar um ponto</h2>
+                    <div class="dupla">
+                        <label><span class="campo" style="margin:0 0 6px;display:block;">x</span><input type="number" id="t-x" class="coord" value="250" step="any"></label>
+                        <label><span class="campo" style="margin:0 0 6px;display:block;">y</span><input type="number" id="t-y" class="coord" value="100" step="any"></label>
+                    </div>
+                    <div id="res-xy" class="resultado"></div>
+
+                    <div class="dupla" style="margin-top:16px;">
+                        <label><span class="campo" style="margin:0 0 6px;display:block;">m1 (passos)</span><input type="number" id="t-m1" class="coord" value="1000" step="any"></label>
+                        <label><span class="campo" style="margin:0 0 6px;display:block;">m2 (passos)</span><input type="number" id="t-m2" class="coord" value="2000" step="any"></label>
+                    </div>
+                    <div id="res-m" class="resultado"></div>
+                    <p class="info-text">O teste usa o que está no editor agora, mesmo sem salvar. Nada aqui move a máquina.</p>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    <script src="../config.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/13.2.0/math.min.js"></script>
+    <script src="../cinematica.js"></script>
+
+    <script>
+        let database = null;
+        let modelosNoBanco = {};       // id -> definição
+        let idAtivo = null;            // o que está em maquina/modeloAtivo
+        let idEditando = null;         // null = modelo novo ainda não salvo
+        let sujo = false;              // editor tem mudança não salva
+        let rascunho = null;           // modelo compilado do que está no editor
+        let laser = { m1: 0, m2: 0 };
+
+        const CAMPOS = ['f-nome', 'f-unidade', 'f-m1min', 'f-m1max', 'f-m2min', 'f-m2max',
+                        'f-parametros', 'f-inversa', 'f-direta'];
+
+        function esc(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+                ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        // ============ LOGIN ============
+        function fazerLogin() {
+            const user = document.getElementById('login-user').value;
+            const pass = document.getElementById('login-pass').value;
+            if (user === "admin" && pass === "laser123") {
+                document.getElementById('login-screen').style.display = "none";
+                document.getElementById('app-content').style.display = "flex";
+                firebase.initializeApp(firebaseConfig);
+                database = firebase.database();
+                document.getElementById('st').innerText = "CONECTADO";
+                iniciar();
+            } else {
+                document.getElementById('login-erro').style.display = "block";
+            }
+        }
+
+        function erroFirebase(err) {
+            alert("Firebase recusou a operação:\n" + err.message);
+        }
+
+        // ============ BANCO ============
+        function iniciar() {
+            database.ref('maquina/modelos').on('value', snap => {
+                modelosNoBanco = snap.val() || {};
+                renderLista();
+                // Se alguém apagou o modelo aberto em outra aba, não deixa o
+                // editor fingindo que ele existe.
+                if (idEditando && idEditando !== ID_CARTESIANA && !modelosNoBanco[idEditando] && !sujo) {
+                    abrir(idAtivo || ID_CARTESIANA);
+                }
+            }, erroFirebase);
+
+            database.ref('maquina/modeloAtivo').on('value', snap => {
+                const primeiro = idAtivo === null;
+                idAtivo = snap.val() || ID_CARTESIANA;
+                renderLista();
+                atualizarBotoes();
+                if (primeiro) abrir(idAtivo);
+            }, erroFirebase);
+
+            database.ref('maquina/eixoX').on('value', s => { laser.m1 = s.val() || 0; desenhar(); });
+            database.ref('maquina/eixoY').on('value', s => { laser.m2 = s.val() || 0; desenhar(); });
+        }
+
+        function definicaoDe(id) {
+            return id === ID_CARTESIANA ? MODELO_CARTESIANO : modelosNoBanco[id];
+        }
+
+        function renderLista() {
+            const ids = [ID_CARTESIANA].concat(Object.keys(modelosNoBanco));
+            const el = document.getElementById('lista-modelos');
+            el.innerHTML = ids.map(id => {
+                const d = definicaoDe(id) || {};
+                return '<button class="item-modelo' + (id === idEditando ? ' selecionado' : '') +
+                    '" data-id="' + esc(id) + '"><span>' + esc(d.nome || id) +
+                    '<small>' + (id === ID_CARTESIANA ? 'embutido · passos diretos' : 'fórmula · ' + esc(d.unidade || 'mm')) +
+                    '</small></span>' + (id === idAtivo ? '<span class="selo ativo">EM USO</span>' : '') + '</button>';
+            }).join('');
+            el.querySelectorAll('.item-modelo').forEach(b =>
+                b.addEventListener('click', () => trocarPara(b.dataset.id)));
+        }
+
+        function trocarPara(id) {
+            if (id === idEditando) return;
+            if (sujo && !confirm('Descartar as mudanças não salvas no editor?')) return;
+            abrir(id);
+        }
+
+        // ============ EDITOR ============
+        function abrir(id, def) {
+            idEditando = id;
+            def = def || definicaoDe(id) || {};
+            const L = normalizarLimites(def.limites);
+            const embutido = id === ID_CARTESIANA;
+
+            document.getElementById('f-nome').value = def.nome || '';
+            document.getElementById('f-unidade').value = def.unidade || (embutido ? 'passo' : 'mm');
+            document.getElementById('f-m1min').value = L.m1.min;
+            document.getElementById('f-m1max').value = L.m1.max;
+            document.getElementById('f-m2min').value = L.m2.min;
+            document.getElementById('f-m2max').value = L.m2.max;
+            document.getElementById('f-parametros').value = embutido
+                ? '# Modelo embutido: a mesa cartesiana atual.\n# O plano é medido em passos, então não há conta:\n#   m1 = x   e   m2 = y\n# O curso vem de PASSOS_MAX_X / PASSOS_MAX_Y em public/config.js.'
+                : (def.parametros || '');
+            document.getElementById('f-inversa').value = embutido ? 'm1 = x\nm2 = y' : (def.inversa || '');
+            document.getElementById('f-direta').value = embutido ? 'x = m1\ny = m2' : (def.direta || '');
+
+            CAMPOS.forEach(c => {
+                const e = document.getElementById(c);
+                e.readOnly = embutido;
+                e.disabled = false;
+            });
+            sujo = false;
+            document.getElementById('titulo-editor').innerText =
+                id === null ? 'Novo modelo (não salvo)' : (embutido ? 'Modelo embutido — só leitura' : 'Editando');
+            renderLista();
+            recompilar();
+        }
+
+        function novoModelo(doExemplo) {
+            if (sujo && !confirm('Descartar as mudanças não salvas no editor?')) return;
+            const def = doExemplo ? JSON.parse(JSON.stringify(EXEMPLO_SCARA)) : {
+                nome: 'Novo modelo', unidade: 'mm', parametros: '',
+                inversa: '# entra x, y — defina m1 e m2\nm1 = x\nm2 = y',
+                direta: '# entra m1, m2 — defina x e y\nx = m1\ny = m2',
+                limites: { m1: { min: 0, max: 1000 }, m2: { min: 0, max: 1000 } }
+            };
+            abrir(null, def);
+            sujo = true;
+            atualizarBotoes();
+        }
+
+        function lerEditor() {
+            const n = id => {
+                const v = parseFloat(document.getElementById(id).value);
+                return isFinite(v) ? v : 0;
+            };
+            return {
+                nome: document.getElementById('f-nome').value.trim() || 'Sem nome',
+                unidade: document.getElementById('f-unidade').value.trim() || 'mm',
+                parametros: document.getElementById('f-parametros').value,
+                inversa: document.getElementById('f-inversa').value,
+                direta: document.getElementById('f-direta').value,
+                limites: { m1: { min: n('f-m1min'), max: n('f-m1max') },
+                           m2: { min: n('f-m2min'), max: n('f-m2max') } }
+            };
+        }
+
+        let timerCompilar = null;
+        CAMPOS.forEach(c => document.getElementById(c).addEventListener('input', () => {
+            if (idEditando === ID_CARTESIANA) return;
+            sujo = true;
+            atualizarBotoes();
+            clearTimeout(timerCompilar);
+            timerCompilar = setTimeout(recompilar, 250);
+        }));
+        ['t-x', 't-y', 't-m1', 't-m2'].forEach(c =>
+            document.getElementById(c).addEventListener('input', testarPontos));
+
+        function recompilar() {
+            rascunho = (idEditando === ID_CARTESIANA)
+                ? compilarModelo(ID_CARTESIANA, MODELO_CARTESIANO)
+                : compilarModelo(idEditando || 'rascunho', lerEditor());
+            verificarIdaEVolta();
+            desenhar();
+            testarPontos();
+            atualizarBotoes();
+        }
+
+        // ============ VERIFICAÇÃO ============
+        // A direta e a inversa são escritas à mão, separadas, e é fácil uma não
+        // ser o avesso da outra (sinal trocado, zero diferente). Para cada ponto
+        // da varredura: passos -> plano pela direta -> passos pela inversa. Se
+        // não voltar para os mesmos passos, a calibração (que usa a direta) e o
+        // envio de destinos (que usa a inversa) vão discordar entre si.
+        let falhasIdaVolta = new Set();
+
+        function verificarIdaEVolta() {
+            const el = document.getElementById('verificacao');
+            const av = document.getElementById('aviso-editor');
+            falhasIdaVolta = new Set();
+            if (rascunho.erro) {
+                av.innerHTML = '<div class="aviso aviso-erro"><b>O modelo não funciona assim.</b><br>' + esc(rascunho.erro) + '</div>';
+                el.innerHTML = '';
+                return;
+            }
+            av.innerHTML = '';
+            if (rascunho.cartesiana) {
+                el.innerHTML = '<span class="ok">Identidade: passos e plano são a mesma coisa.</span>';
+                return;
+            }
+
+            const pts = rascunho.amostras || [];
+            let ok = 0, piorErro = 0, primeiraFalha = null;
+            pts.forEach((p, i) => {
+                const v = rascunho.paraMotores(p.x, p.y);
+                const err = v.erro ? Infinity : Math.max(Math.abs(v.m1 - p.m1), Math.abs(v.m2 - p.m2));
+                if (err <= 1) ok++;
+                else {
+                    falhasIdaVolta.add(i);
+                    if (!primeiraFalha) primeiraFalha = { p: p, v: v };
+                }
+                if (isFinite(err)) piorErro = Math.max(piorErro, err);
+            });
+
+            const a = rascunho.area, un = esc(rascunho.unidade);
+            let html = 'Alcance: x ' + a.xMin.toFixed(1) + ' a ' + a.xMax.toFixed(1) +
+                       ', y ' + a.yMin.toFixed(1) + ' a ' + a.yMax.toFixed(1) + ' ' + un + '<br>';
+            if (ok === pts.length) {
+                html += '<span class="ok">Ida e volta confere nos ' + pts.length + ' pontos da varredura.</span>';
+            } else {
+                html += '<span class="ruim">' + (pts.length - ok) + ' de ' + pts.length +
+                        ' pontos não voltam para os mesmos passos.</span><br>';
+                const f = primeiraFalha;
+                html += 'Ex.: m1=' + Math.round(f.p.m1) + ', m2=' + Math.round(f.p.m2) + ' → x=' + f.p.x.toFixed(2) +
+                        ', y=' + f.p.y.toFixed(2) + ' → ' +
+                        (f.v.erro ? esc(f.v.erro) : 'm1=' + Math.round(f.v.m1) + ', m2=' + Math.round(f.v.m2)) + '<br>';
+                html += '<span style="color:var(--text-dim)">Num braço isso é esperado na parte do curso em que o cotovelo dobra para o outro lado ' +
+                        '(a inversa escolhe um só) ou quando o ângulo dá uma volta (2π). Se acontecer no curso inteiro, a direta e a inversa não são o avesso uma da outra.</span>';
+            }
+            el.innerHTML = html;
+        }
+
+        function testarPontos() {
+            const rx = document.getElementById('res-xy'), rm = document.getElementById('res-m');
+            if (!rascunho || rascunho.erro) { rx.innerHTML = rm.innerHTML = ''; return; }
+            const un = esc(rascunho.unidade);
+            const x = parseFloat(document.getElementById('t-x').value);
+            const y = parseFloat(document.getElementById('t-y').value);
+            const m1 = parseFloat(document.getElementById('t-m1').value);
+            const m2 = parseFloat(document.getElementById('t-m2').value);
+
+            // Mesma régua que o site inteiro usa antes de mandar um destino.
+            const salvo = modelo;
+            modelo = rascunho;
+            try {
+                const v = rascunho.paraMotores(x, y);
+                if (v.erro) {
+                    rx.innerHTML = '<span class="ruim">' + esc(v.erro) + '</span>';
+                } else {
+                    const p = { x: Math.round(v.m1), y: Math.round(v.m2) };
+                    const volta = rascunho.paraPlano(p.x, p.y);
+                    rx.innerHTML = 'm1 = <b>' + p.x + '</b> &nbsp; m2 = <b>' + p.y + '</b><br>' +
+                        (foraDoCurso(p) ? '<span class="ruim">Fora do curso (' + esc(descreverCurso()) + ') — o site recusaria.</span>'
+                                        : '<span class="ok">Dentro do curso — seria enviado.</span>') +
+                        (volta.erro ? '' : '<br><span style="color:var(--text-dim)">volta: x ' + volta.x.toFixed(2) + ', y ' + volta.y.toFixed(2) + ' ' + un + '</span>');
+                }
+                const w = rascunho.paraPlano(m1, m2);
+                rm.innerHTML = w.erro ? '<span class="ruim">' + esc(w.erro) + '</span>'
+                    : 'x = <b>' + w.x.toFixed(2) + '</b> &nbsp; y = <b>' + w.y.toFixed(2) + '</b> ' + un;
+            } finally {
+                modelo = salvo;
+            }
+        }
+
+        // ============ DESENHO ============
+        // Desenha no plano, com y para cima e mesma escala nos dois eixos, para
+        // a forma do alcance (o "C" do SCARA) aparecer sem distorção.
+        function desenhar() {
+            const cv = document.getElementById('area-trabalho');
+            const ctx = cv.getContext('2d');
+            const W = cv.width, H = cv.height;
+            ctx.clearRect(0, 0, W, H);
+            if (!rascunho || rascunho.erro || !rascunho.area) return;
+
+            const css = getComputedStyle(document.documentElement);
+            const cor = n => css.getPropertyValue(n).trim();
+            const a = rascunho.area;
+            const pad = 30;
+            const esc_ = Math.min((W - 2 * pad) / (a.xMax - a.xMin), (H - 2 * pad) / (a.yMax - a.yMin));
+            const ox = (W - (a.xMax - a.xMin) * esc_) / 2, oy = (H - (a.yMax - a.yMin) * esc_) / 2;
+            const tx = x => ox + (x - a.xMin) * esc_;
+            const ty = y => H - (oy + (y - a.yMin) * esc_);
+
+            // Eixos do plano passando pela origem, se ela estiver à vista.
+            ctx.strokeStyle = '#333'; ctx.lineWidth = 1;
+            if (a.xMin <= 0 && a.xMax >= 0) { ctx.beginPath(); ctx.moveTo(tx(0), 0); ctx.lineTo(tx(0), H); ctx.stroke(); }
+            if (a.yMin <= 0 && a.yMax >= 0) { ctx.beginPath(); ctx.moveTo(0, ty(0)); ctx.lineTo(W, ty(0)); ctx.stroke(); }
+
+            (rascunho.amostras || []).forEach((p, i) => {
+                ctx.fillStyle = falhasIdaVolta.has(i) ? cor('--neon-amber') : cor('--neon-green');
+                ctx.globalAlpha = 0.75;
+                ctx.beginPath(); ctx.arc(tx(p.x), ty(p.y), 2.2, 0, Math.PI * 2); ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+
+            ctx.fillStyle = '#888'; ctx.font = '20px JetBrains Mono, monospace';
+            ctx.fillText(a.xMin.toFixed(0) + '…' + a.xMax.toFixed(0) + ' ' + rascunho.unidade, 10, H - 10);
+
+            const L = laser ? rascunho.paraPlano(laser.m1, laser.m2) : null;
+            if (L && !L.erro) {
+                ctx.fillStyle = cor('--neon-red');
+                ctx.shadowColor = cor('--neon-red'); ctx.shadowBlur = 12;
+                ctx.beginPath(); ctx.arc(tx(L.x), ty(L.y), 7, 0, Math.PI * 2); ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        // ============ AÇÕES ============
+        function atualizarBotoes() {
+            const embutido = idEditando === ID_CARTESIANA;
+            const quebrado = !rascunho || !!rascunho.erro;
+            const bS = document.getElementById('b-salvar');
+            const bA = document.getElementById('b-ativar');
+            const bD = document.getElementById('b-apagar');
+            bS.style.display = embutido ? 'none' : '';
+            bS.disabled = quebrado;
+            bS.innerText = idEditando === null ? 'SALVAR NOVO' : (sujo ? 'SALVAR MUDANÇAS' : 'SALVO');
+            bA.disabled = idEditando === null || sujo || quebrado || idEditando === idAtivo;
+            bA.innerText = idEditando === idAtivo ? 'EM USO NA MÁQUINA' : 'USAR NA MÁQUINA';
+            bA.style.gridColumn = embutido ? 'span 2' : '';
+            bD.style.display = (embutido || idEditando === null) ? 'none' : '';
+            [bS, bA].forEach(b => b.style.opacity = b.disabled ? .45 : 1);
+        }
+
+        function salvar() {
+            if (!database || idEditando === ID_CARTESIANA) return;
+            if (!rascunho || rascunho.erro) return alert('Corrija o modelo antes de salvar.');
+            if (idEditando === idAtivo &&
+                !confirm('Este modelo está EM USO. Salvar muda a conversão na hora para todas as telas, inclusive o totem.\n\nSalvar?')) return;
+
+            const def = lerEditor();
+            def.atualizadoEm = new Date().toISOString();
+            const ref = idEditando ? database.ref('maquina/modelos/' + idEditando)
+                                   : database.ref('maquina/modelos').push();
+            ref.set(def).then(() => {
+                idEditando = ref.key;
+                sujo = false;
+                document.getElementById('titulo-editor').innerText = 'Editando';
+                document.getElementById('st').innerText = 'MODELO SALVO';
+                renderLista();
+                atualizarBotoes();
+            }).catch(erroFirebase);
+        }
+
+        function ativar() {
+            if (!database || idEditando === null || sujo) return;
+            const def = definicaoDe(idEditando);
+            if (!confirm('Passar a máquina para o modelo "' + (def.nome || idEditando) + '"?\n\n' +
+                         '• Todas as telas (painel, calibração e totem) passam a converter coordenada em passos com ele.\n' +
+                         '• Calibrações feitas com outro modelo deixam de valer até serem refeitas (elas não são apagadas: voltando o modelo, voltam a valer).\n\n' +
+                         'Confirme que esse é o hardware montado agora.')) return;
+            database.ref('maquina/modeloAtivo').set(idEditando).then(() => {
+                document.getElementById('st').innerText = 'MODELO EM USO TROCADO';
+            }).catch(erroFirebase);
+        }
+
+        function apagar() {
+            if (!database || !idEditando || idEditando === ID_CARTESIANA) return;
+            if (idEditando === idAtivo) return alert('Este modelo está em uso. Ative outro antes de apagar.');
+            if (!confirm('Apagar o modelo "' + (definicaoDe(idEditando) || {}).nome + '"? Não tem volta.')) return;
+            database.ref('maquina/modelos/' + idEditando).remove().then(() => {
+                sujo = false;
+                abrir(idAtivo || ID_CARTESIANA);
+            }).catch(erroFirebase);
+        }
+
+        window.addEventListener('beforeunload', e => { if (sujo) { e.preventDefault(); e.returnValue = ''; } });
+    </script>
+</body>
+</html>
