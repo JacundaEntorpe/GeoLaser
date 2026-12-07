@@ -91,6 +91,8 @@
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
     <script src="config.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/13.2.0/math.min.js"></script>
+    <script src="cinematica.js"></script>
     <script src="calibracao.js"></script>
     <script src="lugares.js"></script>
     <script src="lugares-parana.js"></script>
@@ -692,7 +694,9 @@
                     'Um responsável precisa calibrar a máquina antes.');
             }
 
-            if (p.x < 0 || p.x > PASSOS_MAX_X || p.y < 0 || p.y > PASSOS_MAX_Y) {
+            // Vale para qualquer modelo: fora do curso dos motores ou, num
+            // braço, ponto que o braço não alcança.
+            if (foraDoCurso(p)) {
                 return definirStatus('problema', 'Fora do alcance da máquina',
                     lugar.nome + ' cai fora da área que o laser consegue percorrer neste mapa. ' +
                     'Nada foi enviado.');
@@ -786,6 +790,13 @@
             database.ref('maquina/mapaAtivo').on('value', snap => {
                 aplicarMapaAtivo(snap.val() || MAPA_PADRAO);
             }, aoFalhar);
+
+            // Modelo da máquina (cartesiana, SCARA...): é ele que transforma
+            // o ponto calibrado em passos. Até chegar, nada é enviado.
+            ouvirModelo(database, () => {
+                desenharLaser();
+                if (lugarAberto) atualizarStatusMovimento();
+            });
 
         }
 

@@ -1,6 +1,6 @@
 /* ============================================================
    GeoLaser — configuração compartilhada
-   Carregado por dev/painel.html e dev/calibracao.html ANTES do script da página.
+   Carregado por todas as páginas ANTES de cinematica.js e do script da página.
    Alterar aqui vale para o site inteiro.
    ============================================================ */
 
@@ -131,9 +131,9 @@ function sementeDoMapa(idMapa) {
     return unicos;
 }
 
-// ---------- LIMITES FÍSICOS DA MESA (em passos) ----------
-// Fonte única da verdade: o mapa, o D-pad, o clique e a calibração
-// leem daqui. Se o curso real da máquina mudar, mude só estas duas linhas.
+// ---------- LIMITES FÍSICOS DA MESA CARTESIANA (em passos) ----------
+// São o curso do modelo embutido "cartesiana" (cinematica.js). Outros
+// modelos (SCARA etc.) definem os limites dos motores na tela /dev/maquina.
 const PASSOS_MAX_X = 1160;
 const PASSOS_MAX_Y = 1160;
 
@@ -149,19 +149,5 @@ const PASSOS_MAX_Y = 1160;
 const INVERTER_X = false;
 const INVERTER_Y = true;
 
-// Converte passos do motor para posição percentual dentro do radar.
-// Fonte única: a bolinha do laser e o contorno projetado do mapa passam os dois
-// por aqui. Ter duas cópias desta conta já causou o bug do eixo X espelhado.
-function passosParaPercent(px, py) {
-    let x = (px / PASSOS_MAX_X) * 100;
-    let y = (py / PASSOS_MAX_Y) * 100;
-    if (INVERTER_X) x = 100 - x;
-    if (INVERTER_Y) y = 100 - y;
-    return { x: x, y: y };
-}
-
-// Faz o desenho do mapa ter a mesma proporção da mesa, para que um
-// deslocamento igual em X e em Y apareça igual na tela.
-document.documentElement.style.setProperty(
-    '--proporcao-mesa', PASSOS_MAX_X + ' / ' + PASSOS_MAX_Y
-);
+// A conversão para posição no radar (passosParaPercent / planoParaPercent)
+// mora em cinematica.js, porque depende do modelo da máquina em uso.
